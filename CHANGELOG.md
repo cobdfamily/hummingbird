@@ -5,6 +5,27 @@ Versioning: SemVer; pre-1.0 minor bumps may break.
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-05-19
+
+### Changed
+
+- **CI workflow actions bumped to the Node-24-compatible
+  majors.** `actions/checkout@v5 -> @v6`,
+  `actions/setup-python@v5 -> @v6`,
+  `actions/cache@v4 -> @v5`. Clears the deprecation
+  warning that fired on every CI run.
+
+### Maintenance
+
+- `uv.lock` regenerated to match the project's own
+  version line. No dependency changes; just the
+  project's own version.
+
+Docs/CI-only release. No behaviour change vs v0.6.0;
+cut so the published image at
+`kibble.apps.blindhub.ca/cobdfamily/hummingbird:0.6.1`
+matches a real git tag for traceability.
+
 ## [0.6.0] - 2026-05-18
 
 Server-side correctness release. Two themes:
