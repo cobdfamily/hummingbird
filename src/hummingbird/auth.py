@@ -26,16 +26,13 @@ import base64
 import binascii
 import hashlib
 import hmac
-import time
 
 from fastapi import Header, HTTPException
 
+from ._ttldict import TTLDict
 from .config import settings
 from .plugins import active_plugin
 
-
-# user -> (sha256_hex_of_password, expires_at_monotonic)
-_VALIDATED: dict[str, tuple[str, float]] = {}
 
 # How long a successful validation is trusted before we re-check with
 # the plugin. 15 minutes matches a typical "I'm actively listening"
@@ -43,28 +40,29 @@ _VALIDATED: dict[str, tuple[str, float]] = {}
 # password is rotated.
 TTL_SECONDS = 15 * 60
 
+# user -> sha256_hex_of_password. TTLDict handles both expiry and a
+# size cap; a flood of unique usernames can't grow the cache without
+# bound the way a bare dict could. Single-process only.
+_VALIDATED: TTLDict[str, str] = TTLDict(maxsize=4096, ttl_seconds=TTL_SECONDS)
+
 
 def _hash(pw: str) -> str:
     return hashlib.sha256(pw.encode("utf-8")).hexdigest()
 
 
 def _cache_valid(user: str, pw: str) -> bool:
-    record = _VALIDATED.get(user)
-    if record is None:
-        return False
-    pw_hash, expires_at = record
-    if time.monotonic() > expires_at:
-        _VALIDATED.pop(user, None)
+    pw_hash = _VALIDATED.get(user)
+    if pw_hash is None:
         return False
     return hmac.compare_digest(pw_hash, _hash(pw))
 
 
 def _remember(user: str, pw: str) -> None:
-    _VALIDATED[user] = (_hash(pw), time.monotonic() + TTL_SECONDS)
+    _VALIDATED.set(user, _hash(pw))
 
 
 def _forget(user: str) -> None:
-    _VALIDATED.pop(user, None)
+    _VALIDATED.pop(user)
 
 
 async def validate_credentials(user: str, pw: str) -> bool:

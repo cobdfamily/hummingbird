@@ -10,12 +10,14 @@ Wire-compatible with the KADOS OpenAPIAdapter:
 
 from __future__ import annotations
 
+import hmac
 import logging
 import secrets
 
 from fastapi import APIRouter, Header, HTTPException, Path
 from pydantic import BaseModel, Field
 
+from ..._ttldict import TTLDict
 from ...config import kados_settings
 from ...plugins import SessionExpired
 from . import methods
@@ -34,30 +36,39 @@ class KadosReply(BaseModel):
     data: object
 
 
-# In-memory session store for Kados. Simple and matches the spec: the
-# adapter treats the session token as an opaque string issued by the
-# backend at authenticate time.
-_SESSIONS: dict[str, dict] = {}
+# In-memory session store for Kados. The previous version was a bare
+# dict with no expiry and no cap -- a misbehaving client (or a buggy
+# stopSession flow) could grow it without bound, and stolen tokens
+# stayed valid until the process restarted. The TTLDict bounds both
+# growth (maxsize) and lifetime (ttl). 24h TTL matches the longest
+# realistic single-session listening window (the DAISY adapter calls
+# authenticate at the start of each app session, which renews the
+# token automatically). Single-process only -- a multi-worker uvicorn
+# deployment needs an external store (Redis/etc.) since each worker
+# has its own dict.
+_SESSIONS: TTLDict[str, str] = TTLDict(maxsize=4096, ttl_seconds=24 * 60 * 60)
 
 
 def new_session_token(user: str) -> str:
     token = secrets.token_urlsafe(24)
-    _SESSIONS[token] = {"user": user}
+    _SESSIONS.set(token, user)
     return token
 
 
 def session_user(token: str | None) -> str | None:
     if not token:
         return None
-    rec = _SESSIONS.get(token)
-    return rec["user"] if rec else None
+    return _SESSIONS.get(token)
 
 
 def _require_api_key(x_api_key: str | None) -> None:
     configured = kados_settings.api_key
     if not configured:
         return  # no app-level auth enforced
-    if x_api_key != configured:
+    # Constant-time compare. Plain `!=` leaks key bytes via timing on a
+    # repeated probe; the API key is a server-wide secret so the
+    # timing-attack threat is real for any public deployment.
+    if x_api_key is None or not hmac.compare_digest(x_api_key, configured):
         raise HTTPException(401, "invalid or missing X-API-Key")
 
 
@@ -148,13 +159,19 @@ async def kados_dispatch(
         # OpenAPIAdapter doc says session-required endpoints MUST 401
         # so KADOS can re-trigger logOn.
         if token is not None:
-            _SESSIONS.pop(token, None)
+            _SESSIONS.pop(token)
         raise HTTPException(401, str(e) or "upstream session expired") from e
     except NotImplementedError as e:
         raise HTTPException(501, f"KADOS method {name} is not implemented yet: {e}") from e
-    except Exception as e:
+    except Exception:
+        # NEVER expose the raw exception string. `str(e)` for an arbitrary
+        # plugin/upstream failure routinely contains internal file paths,
+        # upstream URLs, cookies, or credentials -- a public deployment
+        # would leak operational details to anonymous callers via the
+        # anonymous methods (label, announcements, etc.). The full
+        # traceback is logged server-side via logger.exception.
         logger.exception("KADOS method %s failed", name)
-        raise HTTPException(500, str(e)) from e
+        raise HTTPException(500, "internal server error")
 
     # N2: stopSession invalidates the token server-side. The PHP
     # adapter clears its local copy AFTER the call, expecting the
@@ -162,6 +179,6 @@ async def kados_dispatch(
     # the handler returns keeps the method handlers pure (the router
     # owns session lifecycle).
     if name == "stopSession" and token is not None:
-        _SESSIONS.pop(token, None)
+        _SESSIONS.pop(token)
 
     return KadosReply(data=result)
