@@ -22,6 +22,7 @@ import asyncio
 import dataclasses
 import enum
 import logging
+import os
 import re
 import time
 from pathlib import Path
@@ -32,6 +33,15 @@ import httpx
 from .config import settings
 
 logger = logging.getLogger(__name__)
+
+
+# Phased httpx timeouts. The previous single ``timeout=30.0`` made
+# every phase (connect / read / write / pool) share one value, so a
+# slow-loris upstream that dribbles bytes never tripped the read timer
+# (each byte resets it) and a stuck write held an event-loop task for
+# the full duration. Phasing tightens connect/pool and lets read/write
+# breathe enough for legitimate slow upstreams.
+_HTTPX_TIMEOUT = httpx.Timeout(connect=10.0, read=30.0, write=30.0, pool=5.0)
 
 
 def cache_dir_for(fmt: int, node_id: int) -> Path:
@@ -46,7 +56,19 @@ def find_cached_file(fmt: int, node_id: int) -> Path | None:
         p for p in cache_dir.iterdir()
         if p.is_file() and not p.name.endswith(".tmp") and p.suffix.lower() != ""
     ]
-    return files[0] if files else None
+    if not files:
+        return None
+    chosen = files[0]
+    # Touch the file so prune_cache (which evicts by mtime) doesn't
+    # delete a popular book under an active listener. Without this, a
+    # daily-played book downloaded once would silently disappear after
+    # cache_max_age_days and break playback mid-session.
+    try:
+        os.utime(chosen, None)
+    except OSError:
+        # Cosmetic; mtime bump is a hint not a contract.
+        pass
+    return chosen
 
 
 async def fetch_from_public_source(fmt: int, node_id: int) -> Path | None:
@@ -58,7 +80,7 @@ async def fetch_from_public_source(fmt: int, node_id: int) -> Path | None:
     cache_dir.mkdir(parents=True, exist_ok=True)
 
     # Try directory index first; fall back to a bare file.
-    async with httpx.AsyncClient(follow_redirects=True, timeout=30.0) as client:
+    async with httpx.AsyncClient(follow_redirects=True, timeout=_HTTPX_TIMEOUT) as client:
         try:
             r = await client.get(f"{base}/{fmt}/{node_id}/")
             r.raise_for_status()

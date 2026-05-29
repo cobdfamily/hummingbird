@@ -34,19 +34,25 @@ logger = logging.getLogger(__name__)
 
 
 _PRUNE_INTERVAL_SECONDS = 86400  # daily check; deletes anything older than cache_max_age_days
+_PRUNE_BACKOFF_SECONDS = 300  # retry sooner on failure than the full 24h cadence
 
 
 async def _cache_prune_loop() -> None:
     """Background coroutine: run prune_cache once on startup, then once
-    a day. Cancelled on shutdown via FastAPI's lifespan handling."""
+    a day. Cancelled on shutdown via FastAPI's lifespan handling. On
+    transient failure (disk full / permission error / etc.) backs off
+    5 minutes instead of the full 24-hour interval -- the previous
+    behavior of "log and wait a day" hid operational issues that
+    needed faster recovery."""
     while True:
         try:
             removed = await asyncio.to_thread(prune_cache)
             if removed:
                 logger.info("pruned %d stale cached file(s)", removed)
+            await asyncio.sleep(_PRUNE_INTERVAL_SECONDS)
         except Exception:
-            logger.exception("cache prune failed")
-        await asyncio.sleep(_PRUNE_INTERVAL_SECONDS)
+            logger.exception("cache prune failed; retrying after backoff")
+            await asyncio.sleep(_PRUNE_BACKOFF_SECONDS)
 
 
 @asynccontextmanager
