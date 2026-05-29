@@ -65,6 +65,11 @@ class TTLDict(Generic[K, V]):
             return default
         return value
 
+    def clear(self) -> None:
+        """Drop every entry. Used by tests to reset between cases;
+        production code should rely on TTL + size cap instead."""
+        self._data.clear()
+
     def __contains__(self, key: object) -> bool:
         return self.get(key) is not None  # type: ignore[arg-type]
 
