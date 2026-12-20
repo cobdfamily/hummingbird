@@ -71,6 +71,25 @@ KADOS_API_KEY=                    # optional; gates the kados RPC surface
                                   # via X-API-Key when set
 ```
 
+## Sign-in limits
+
+Every sign-in check that misses the 15-minute credential cache goes
+through one gate, whichever surface it came in on (`/login`, Basic
+auth on the REST routes, KADOS `authenticate`). With the NNELS plugin
+each check is a headless browser logging in to nnels.ca, so the gate
+keeps an open server from being used to hammer the library:
+
+- at most 2 checks at once; one that waits more than 30 s for a slot
+  gets **503** with `Retry-After`
+- a username past 3 failures, or a public client address past 10,
+  waits before its next check (30 s, doubling to 15 min), and gets
+  **429** with `Retry-After` meanwhile; failures are forgotten an hour
+  after the last one
+- only public client addresses count. Behind a proxy, let uvicorn
+  read `X-Forwarded-For` (`FORWARDED_ALLOW_IPS`); behind one that
+  hides callers altogether, every request looks private and only the
+  per-username limit and the 2-at-once cap apply
+
 ## Run
 
 ```

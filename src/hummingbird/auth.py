@@ -26,11 +26,15 @@ import base64
 import binascii
 import hashlib
 import hmac
+import ipaddress
+from enum import Enum
 
-from fastapi import Header, HTTPException
+from fastapi import Header, HTTPException, Request
 
+from . import storage
 from ._ttldict import TTLDict
 from .config import settings
+from .login_gate import LoginGate
 from .plugins import active_plugin
 
 
@@ -65,14 +69,43 @@ def _forget(user: str) -> None:
     _VALIDATED.pop(user)
 
 
-async def validate_credentials(user: str, pw: str) -> bool:
-    """Return True if (user, pw) is valid for the active plugin or for
-    standalone env credentials. Caches positive results for ``TTL_SECONDS``."""
-    if not user or not pw:
-        return False
-    if _cache_valid(user, pw):
-        return True
+# The longest password passed on to the plugin, which types it into a
+# browser. Far past any real one.
+MAX_PASSWORD_LENGTH = 1024
 
+# Every sign-in check that misses the cache goes through this one gate:
+# REST Basic auth, /login and KADOS authenticate alike. See login_gate.
+_GATE = LoginGate()
+
+
+class AcceptedBy(Enum):
+    """Which backend accepted a sign-in, recorded on the session."""
+
+    PLUGIN = "plugin"
+    ENV = "env"
+
+
+def _matches_env(user: str, pw: str) -> bool:
+    """Standalone credentials from the environment, compared in constant time. As UTF-8 bytes:
+    compare_digest refuses a str with any non-ASCII character in it, which would turn a valid
+    accented password into an error. surrogatepass, because JSON can carry a lone surrogate
+    ("\\ud800") that plain UTF-8 can't encode, and that must be a wrong password, not a 500."""
+    env_user = settings.username
+    env_pw = settings.password
+    if not env_user or not env_pw:
+        return False
+    users_match = hmac.compare_digest(_utf8(user), _utf8(env_user))
+    pws_match = hmac.compare_digest(_utf8(pw), _utf8(env_pw))
+    return users_match and pws_match
+
+
+def _utf8(text: str) -> bytes:
+    return text.encode("utf-8", "surrogatepass")
+
+
+async def _accepted_by(user: str, pw: str) -> AcceptedBy | None:
+    """Asks the active plugin, or the env credentials when there's no plugin or it leaves
+    authentication to Hummingbird. No cache, no gate: callers go through ``check_login``."""
     plugin = active_plugin()
     if plugin is not None:
         try:
@@ -80,21 +113,59 @@ async def validate_credentials(user: str, pw: str) -> bool:
         except NotImplementedError:
             ok = None
         if ok is not None:
-            if ok:
-                _remember(user, pw)
-            return ok
+            return AcceptedBy.PLUGIN if ok else None
+    if _matches_env(user, pw):
+        return AcceptedBy.ENV
+    return None
 
-    # Standalone fallback: match env-defined credentials in constant time.
-    env_user = settings.username
-    env_pw = settings.password
-    if env_user and env_pw:
-        users_match = hmac.compare_digest(user, env_user)
-        pws_match = hmac.compare_digest(pw, env_pw)
-        if users_match and pws_match:
-            _remember(user, pw)
-            return True
 
-    return False
+async def check_login(user: str, pw: str, client: str | None) -> AcceptedBy | None:
+    """A fresh check of (user, pw), skipping the cache, through the sign-in gate. Remembers a
+    success for ``TTL_SECONDS``. Raises ``LoginRefused`` when the gate turns it away."""
+    if not user or not pw:
+        return None
+    # A name storage can't keep would fail after the sign-in anyway, and the
+    # gate would otherwise hold the whole string as a strike key: ten
+    # thousand huge names could fill the memory
+    if len(_utf8(user)) > storage.MAX_USERNAME_BYTES or len(pw) > MAX_PASSWORD_LENGTH:
+        return None
+    accepted = await _GATE.check(user, client, lambda: _accepted_by(user, pw))
+    if accepted is not None:
+        _remember(user, pw)
+    return accepted
+
+
+async def validate_credentials(user: str, pw: str, client: str | None = None) -> bool:
+    """Return True if (user, pw) is valid for the active plugin or for
+    standalone env credentials. Caches positive results for ``TTL_SECONDS``;
+    a cache hit never reaches the gate, so someone hammering a username
+    can't lock out its owner's already-signed-in app."""
+    if not user or not pw:
+        return False
+    if _cache_valid(user, pw):
+        return True
+    return await check_login(user, pw, client) is not None
+
+
+def client_host(request: Request) -> str | None:
+    """The caller's address for the sign-in gate, or None when there isn't one worth holding
+    against anybody.
+
+    Only a public address counts. A private or loopback one means a proxy that hides the real
+    caller (barbet's ingress shows every visitor as the Docker gateway, 172.18.0.1) or someone
+    on the server's own network; counting it would make one person's failures count against
+    everyone behind it. uvicorn resolves X-Forwarded-For only from proxies listed in
+    FORWARDED_ALLOW_IPS."""
+    if request.client is None:
+        return None
+    host = request.client.host
+    try:
+        address = ipaddress.ip_address(host)
+    except ValueError:
+        return None
+    if not address.is_global:
+        return None
+    return host
 
 
 def remember_login(user: str, pw: str) -> None:
@@ -127,6 +198,7 @@ def _parse_basic(authorization: str | None) -> tuple[str, str] | None:
 
 
 async def current_user(
+    request: Request,
     authorization: str | None = Header(default=None),
 ) -> str:
     """FastAPI dependency: returns the authenticated username, or 401.
@@ -144,7 +216,7 @@ async def current_user(
             headers={"WWW-Authenticate": "Basic"},
         )
     user, pw = creds
-    if not await validate_credentials(user, pw):
+    if not await validate_credentials(user, pw, client_host(request)):
         # Constant-time-ish: don't leak whether the user exists vs the
         # password was wrong. Always the same response.
         raise HTTPException(
@@ -156,6 +228,7 @@ async def current_user(
 
 
 async def current_user_basic_or_session(
+    request: Request,
     authorization: str | None = Header(default=None),
 ) -> str:
     """Accept EITHER Basic auth (REST clients like BookPlayer) OR a
@@ -187,4 +260,4 @@ async def current_user_basic_or_session(
             # password it doesn't need.
         )
     # Fall back to the standard Basic-auth dependency.
-    return await current_user(authorization)
+    return await current_user(request, authorization)

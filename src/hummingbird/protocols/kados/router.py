@@ -14,9 +14,10 @@ import hmac
 import logging
 import secrets
 
-from fastapi import APIRouter, Header, HTTPException, Path
+from fastapi import APIRouter, Header, HTTPException, Path, Request
 from pydantic import BaseModel, Field
 
+from ... import auth
 from ..._ttldict import TTLDict
 from ...config import kados_settings
 from ...plugins import SessionExpired
@@ -117,6 +118,7 @@ _ANONYMOUS_METHODS = frozenset({
 @router.post("/methods/{name}", response_model=KadosReply, include_in_schema=False)
 async def kados_dispatch(
     envelope: KadosEnvelope,
+    request: Request,
     name: str = Path(..., description="KADOS method name"),
     x_api_key: str | None = Header(default=None, alias="X-API-Key"),
     authorization: str | None = Header(default=None),
@@ -148,7 +150,10 @@ async def kados_dispatch(
 
     try:
         result = await handler(
-            data=envelope.data, user=user, new_token_for=new_session_token
+            data=envelope.data,
+            user=user,
+            new_token_for=new_session_token,
+            client=auth.client_host(request),
         )
     except HTTPException:
         raise

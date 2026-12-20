@@ -72,6 +72,16 @@ HUMMINGBIRD_PLUGIN=
 # atomically into the cache, then served.
 HUMMINGBIRD_PUBLIC_CONTENT_URL=
 
+# uvicorn's own setting, read from the environment: the
+# proxies whose X-Forwarded-For it trusts. Set it to your
+# reverse proxy so the sign-in gate sees callers' addresses.
+# Use "*" only when the proxy is the sole way in AND it
+# replaces any X-Forwarded-For a client sent with the address
+# it saw (Traefik does unless forwardedHeaders trusts the
+# sender). Otherwise a caller picks its own address.
+# See "Sign-in limits" in README.md.
+FORWARDED_ALLOW_IPS=
+
 # Optional KADOS app-level key. When non-empty, every
 # /protocols/kados/v1/methods/* request must carry the
 # matching X-API-Key header. Per-user auth still happens
@@ -99,6 +109,7 @@ services:
       HUMMINGBIRD_USERNAME: ${HUMMINGBIRD_USERNAME}
       HUMMINGBIRD_PASSWORD: ${HUMMINGBIRD_PASSWORD}
       HUMMINGBIRD_PUBLIC_CONTENT_URL: ${HUMMINGBIRD_PUBLIC_CONTENT_URL:-}
+      FORWARDED_ALLOW_IPS: ${FORWARDED_ALLOW_IPS:-127.0.0.1}
       KADOS_API_KEY: ${KADOS_API_KEY:-}
     volumes:
       - ./data:/app/data

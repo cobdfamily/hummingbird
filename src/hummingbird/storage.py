@@ -24,6 +24,12 @@ from .models import BookRecord, FormatEntry
 _FORBIDDEN_PATH_CHARS = frozenset("/\\\x00")
 
 
+# The longest username storage can keep, in UTF-8 bytes. Sessions and
+# bookshelves are files named ``<username>.json``, and a file name can be
+# at most 255 bytes on the filesystems this runs on.
+MAX_USERNAME_BYTES = 255 - len(".json")
+
+
 def _safe_component(name: str | int, *, field: str) -> str:
     """Reject filesystem-unsafe identifiers before they become part of a path.
 

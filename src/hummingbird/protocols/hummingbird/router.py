@@ -198,7 +198,7 @@ def _flatten_to_items(books: list[BookRecord], base_url: str) -> list[BookItem]:
 
 
 @router.post("/login", response_model=LoginResponse)
-async def login(payload: LoginRequest) -> LoginResponse:
+async def login(payload: LoginRequest, request: Request) -> LoginResponse:
     # Credentials MUST come in the request body. The previous shape
     # accepted them as ?username=&password= query params, but query
     # strings get captured by access logs (uvicorn, Traefik, any CDN
@@ -211,26 +211,13 @@ async def login(payload: LoginRequest) -> LoginResponse:
             400, "username and password required (or set HUMMINGBIRD_USERNAME/PASSWORD)"
         )
 
-    plugin = active_plugin()
-    if plugin is not None:
-        try:
-            ok = await plugin.authenticate(user, pw)
-        except NotImplementedError:
-            ok = None
-        if ok is not None:
-            if not ok:
-                raise HTTPException(401, "authentication failed")
-            storage.write_session(user, via="plugin")
-            # Populate the auth cache so subsequent REST hits within
-            # TTL don't re-trigger the plugin's expensive authenticate.
-            auth_module.remember_login(user, pw)
-            return LoginResponse(authenticated=True, username=user)
-
-    # Standalone fallback: match .env credentials.
-    if user != settings.username or pw != settings.password:
+    # Always a fresh check at sign-in, never the cache, so a changed
+    # password is noticed here. A success fills the cache, so the REST
+    # hits that follow within TTL don't re-run the plugin's login.
+    accepted = await auth_module.check_login(user, pw, auth_module.client_host(request))
+    if accepted is None:
         raise HTTPException(401, "authentication failed")
-    storage.write_session(user, via="env")
-    auth_module.remember_login(user, pw)
+    storage.write_session(user, via=accepted.value)
     return LoginResponse(authenticated=True, username=user)
 
 

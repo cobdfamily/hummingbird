@@ -14,7 +14,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from typing import Any
 
-from ... import storage
+from ... import auth, storage
 from ...config import settings
 from ...plugins import active_plugin
 
@@ -40,24 +40,20 @@ def get(name: str) -> Handler | None:
 
 
 @method("authenticate")
-async def _authenticate(data: dict, user: str | None, new_token_for) -> dict:
+async def _authenticate(
+    data: dict, user: str | None, new_token_for, client: str | None = None, **_
+) -> dict:
     username = data.get("username") or ""
     password = data.get("password") or ""
-    if not username:
+    # KADOS data is untyped JSON: a number or a list here is a bad
+    # request, not a sign-in to check
+    if not isinstance(username, str) or not isinstance(password, str):
         return {"authenticated": False}
-
-    plugin = active_plugin()
-    ok = False
-    if plugin is not None:
-        try:
-            ok = bool(await plugin.authenticate(username, password))
-        except NotImplementedError:
-            ok = None
-    if ok is None or (plugin is None):
-        # Fall back to Hummingbird .env credentials.
-        ok = (username == settings.username and password == settings.password)
-
-    if not ok:
+    # The same gated check as the REST surface: the plugin, else the
+    # .env credentials. Raises LoginRefused (an HTTPException, so the
+    # router passes it through) when the gate turns it away.
+    accepted = await auth.check_login(username, password, client)
+    if accepted is None:
         return {"authenticated": False}
 
     token = new_token_for(username)

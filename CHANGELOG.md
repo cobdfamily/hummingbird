@@ -5,6 +5,55 @@ Versioning: SemVer; pre-1.0 minor bumps may break.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-20
+
+### Added
+
+- **Sign-in limits.** Every sign-in check that misses the credential
+  cache (REST Basic auth, `/login`, KADOS `authenticate`) now goes
+  through one gate (`hummingbird.login_gate`). With the NNELS plugin
+  each such check opens a headless browser and tries the login on
+  nnels.ca, and nothing used to limit that, so an open server could be
+  made to start any number of browsers and try any number of passwords
+  against NNELS.
+  - At most 2 checks run at once. One that can't start within 30 s is
+    refused with **503** and `Retry-After`.
+  - A username that fails more than 3 times, or a public client address
+    that fails more than 10 times, waits before its next check: 30 s,
+    doubling up to 15 min. While it waits, checks are refused with
+    **429** and `Retry-After` without reaching the plugin. Failures are
+    forgotten an hour after the last one.
+  - A success clears the username's failures, not the address's.
+  - A cached valid sign-in never reaches the gate, so someone hammering
+    a username can't lock out an app that's already signed in.
+  - Only public addresses count. A private or loopback one (a proxy
+    that hides callers, or the server's own network) is never held
+    against anyone, or one person's failures would lock out everyone
+    behind it.
+  - At most 32 checks wait for a slot; past that one is refused as
+    busy at once.
+  - A name longer than storage can keep (250 bytes of UTF-8) or a
+    password over 1,024 characters is refused before the gate and
+    never reaches the plugin.
+
+### Fixed
+
+- A sign-in name over 250 bytes answered 500 after a successful
+  plugin login: sessions are files named after the username, and the
+  file name went past the filesystem's 255-byte limit. It's now a
+  plain 401 before any check.
+- Env credentials with non-ASCII characters (or a lone surrogate from
+  JSON) no longer raise in the constant-time comparison.
+
+### Changed
+
+- `/login` and KADOS `authenticate` use the same credential check as
+  REST Basic auth instead of their own copies. KADOS's env fallback
+  now compares in constant time and refuses an empty password, and
+  a username or password that isn't text gets the usual
+  `{"authenticated": false}`.
+- `TTLDict` takes an optional clock.
+
 ## [0.6.1] - 2026-05-19
 
 ### Changed
