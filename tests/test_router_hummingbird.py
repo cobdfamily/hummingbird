@@ -35,6 +35,7 @@ def client(tmp_path, monkeypatch):
     monkeypatch.setenv("HUMMINGBIRD_PASSWORD", "secret")
     monkeypatch.setenv("HUMMINGBIRD_PLUGIN", "")
     monkeypatch.delenv("HUMMINGBIRD_PUBLIC_CONTENT_URL", raising=False)
+    monkeypatch.delenv("HUMMINGBIRD_PUBLIC_BASE_URL", raising=False)
     import hummingbird.auth as auth
     import hummingbird.config as config
     import hummingbird.download as download
@@ -402,6 +403,40 @@ def test_resources_zip_archive_lists_each_entry(client, tmp_path):
     # And the URIs are absolute and properly built:
     for res in audio:
         assert res["uri"].endswith(f"/protocols/hummingbird/v1/download/11/200/{res['localURI']}")
+
+
+PUBLIC_BASE_URL = "https://books.example.org"
+
+
+def _set_public_base_url(monkeypatch, address: str) -> None:
+    import hummingbird.config as config
+    monkeypatch.setattr(config.settings, "public_base_url", address)
+
+
+def test_bookshelf_links_use_the_public_address_when_set(client, monkeypatch):
+    _set_public_base_url(monkeypatch, PUBLIC_BASE_URL + "/")
+    client.post("/protocols/hummingbird/v1/bookshelf/add/42?format=4&title=Moby+Dick")
+
+    r = client.get("/protocols/hummingbird/v1/bookshelf/list")
+
+    assert r.json()["items"][0]["url"] == PUBLIC_BASE_URL + "/protocols/hummingbird/v1/download/4/42/"
+
+
+def test_resource_links_use_the_public_address_when_set(client, monkeypatch, tmp_path):
+    _set_public_base_url(monkeypatch, PUBLIC_BASE_URL)
+    _drop_into_cache(tmp_path, 4, 100, "song.mp3", b"AUDIO")
+
+    r = client.get("/protocols/hummingbird/v1/resources/4/100")
+
+    assert r.json()["resources"][0]["uri"] == PUBLIC_BASE_URL + "/protocols/hummingbird/v1/download/4/100/song.mp3"
+
+
+def test_links_use_the_request_address_without_a_public_one(client, tmp_path):
+    _drop_into_cache(tmp_path, 4, 100, "song.mp3", b"AUDIO")
+
+    r = client.get("/protocols/hummingbird/v1/resources/4/100")
+
+    assert r.json()["resources"][0]["uri"] == "http://testserver/protocols/hummingbird/v1/download/4/100/song.mp3"
 
 
 def test_resources_404_when_no_cache(client):

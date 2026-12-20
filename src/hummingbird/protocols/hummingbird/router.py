@@ -173,6 +173,13 @@ def _is_zip_archive(path: Path) -> bool:
 
 
 def _base_url(request: Request) -> str:
+    """The address download links are built on: the configured public one
+    when it's set, since behind a proxy that doesn't pass the original
+    scheme the request's own address is plain http and a client following
+    the link would send its Basic credentials unencrypted. Without it,
+    the address the request came in on."""
+    if settings.public_base_url:
+        return settings.public_base_url.rstrip("/")
     return str(request.base_url).rstrip("/")
 
 

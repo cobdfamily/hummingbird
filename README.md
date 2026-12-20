@@ -74,6 +74,7 @@ HUMMINGBIRD_USERNAME=...          # used by /login default when no plugin
 HUMMINGBIRD_PASSWORD=...
 HUMMINGBIRD_PLUGIN=nnels          # optional; entry-point name
 HUMMINGBIRD_PUBLIC_CONTENT_URL=   # optional; fallback source for /download
+HUMMINGBIRD_PUBLIC_BASE_URL=      # set in production: the https address clients reach; download links are built on it
 HUMMINGBIRD_DATA_DIR=./data
 HUMMINGBIRD_CACHE_DIR=./cache
 

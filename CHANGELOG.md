@@ -5,6 +5,19 @@ Versioning: SemVer; pre-1.0 minor bumps may break.
 
 ## [Unreleased]
 
+## [0.8.1] - 2026-12-20
+
+### Fixed
+
+- **REST download links use `HUMMINGBIRD_PUBLIC_BASE_URL` when it's
+  set.** The bookshelf, search and resource lists built their links on
+  the address the request came in on. Behind a proxy that doesn't pass
+  the original scheme (a Cloudflare tunnel into Traefik, with uvicorn
+  not trusting the forwarded headers) that address is plain `http://`,
+  so a client that follows the links as given sent the reader's Basic
+  credentials unencrypted. Without the setting, links still use the
+  request's address.
+
 ## [0.8.0] - 2026-12-20
 
 ### Added
