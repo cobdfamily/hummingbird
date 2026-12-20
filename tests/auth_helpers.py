@@ -31,9 +31,15 @@ class CountingPlugin:
         self.authenticate_returns = True
         # When set, only this password is accepted
         self.correct_password = None
+        # When set, every check fails as if the library were down
+        self.library_unreachable = False
 
     async def authenticate(self, username, password):
+        from hummingbird.plugins import LibraryUnreachable
+
         self.auth_calls += 1
+        if self.library_unreachable:
+            raise LibraryUnreachable("nnels.ca timed out")
         if self.correct_password is not None:
             return password == self.correct_password
         return self.authenticate_returns

@@ -24,6 +24,16 @@ class SessionExpired(Exception):
     """
 
 
+class LibraryUnreachable(Exception):
+    """Raised by a plugin's ``authenticate`` when the library couldn't be
+    reached or didn't answer in time, so the sign-in was neither accepted
+    nor refused. Hummingbird answers 504 and holds nothing against the
+    name or the address: a library outage must not read as a wrong
+    password, and must not leave people waiting out failures once the
+    library is back.
+    """
+
+
 class Plugin(ABC):
     """Hooks a plugin may override. Every hook is optional — a plugin may
     `raise NotImplementedError` to defer to the default backend."""

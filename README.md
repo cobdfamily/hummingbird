@@ -44,6 +44,16 @@ when the underlying library has no upstream bookmark API:
 return `NotImplementedError` and hummingbird's JSON storage
 provides cross-device sync for free.
 
+Two exceptions tell Hummingbird something a plain return can't:
+
+- `hummingbird.plugins.SessionExpired`, from any hook, when the
+  library has signed the user out. Hummingbird answers 401 so the app
+  signs in again.
+- `hummingbird.plugins.LibraryUnreachable`, from `authenticate`, when
+  the library couldn't be reached or didn't answer in time. Hummingbird
+  answers 504 and counts no failed sign-in, so an outage doesn't look
+  like a wrong password or leave anyone locked out once it's over.
+
 Plugins are discovered via the `hummingbird.plugins` entry-point
 group. In a plugin's `pyproject.toml`:
 

@@ -132,6 +132,71 @@ def test_login_always_asks_the_library_never_the_cache(plugin_client):
     assert r.status_code == 401
 
 
+def test_login_answers_504_when_the_library_is_unreachable(plugin_client):
+    """An outage at the library is not a wrong password: apps must be able
+    to tell "try again" from "check your password"."""
+    client, plugin, _ = plugin_client
+    plugin.library_unreachable = True
+
+    r = client.post(
+        "/protocols/hummingbird/v1/login",
+        json={"username": "bob", "password": "pw"},
+    )
+
+    assert r.status_code == 504
+
+
+def test_an_unreachable_library_holds_nothing_against_the_name(plugin_client):
+    """Once the library is back, the right password works at once, however
+    many checks failed during the outage."""
+    from hummingbird.login_gate import StrikeKind
+
+    client, plugin, _ = plugin_client
+    client = from_public_address(client)
+    plugin.correct_password = "pw"
+    plugin.library_unreachable = True
+    for _ in range(StrikeKind.CLIENT.free_failures + 1):
+        r = client.post(
+            "/protocols/hummingbird/v1/login",
+            json={"username": "bob", "password": "pw"},
+        )
+        assert r.status_code == 504
+    plugin.library_unreachable = False
+
+    r = client.post(
+        "/protocols/hummingbird/v1/login",
+        json={"username": "bob", "password": "pw"},
+    )
+
+    assert r.status_code == 200
+
+
+def test_basic_auth_answers_504_when_the_library_is_unreachable(plugin_client):
+    """Not 401: the app would read that as an expired sign-in and ask for
+    the password again."""
+    client, plugin, _ = plugin_client
+    plugin.library_unreachable = True
+
+    r = client.get(
+        "/protocols/hummingbird/v1/bookshelf/list",
+        headers=basic("bob", "pw"),
+    )
+
+    assert r.status_code == 504
+
+
+def test_kados_authenticate_answers_504_when_the_library_is_unreachable(plugin_client):
+    client, plugin, _ = plugin_client
+    plugin.library_unreachable = True
+
+    r = client.post(
+        "/protocols/kados/v1/methods/authenticate/",
+        json={"method": "authenticate", "data": {"username": "bob", "password": "pw"}},
+    )
+
+    assert r.status_code == 504
+
+
 def test_one_address_spraying_usernames_at_login_waits(plugin_client):
     from hummingbird.login_gate import StrikeKind
 

@@ -5,6 +5,19 @@ Versioning: SemVer; pre-1.0 minor bumps may break.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-20
+
+### Added
+
+- **`hummingbird.plugins.LibraryUnreachable`.** A plugin's
+  `authenticate` raises it when the library couldn't be reached or
+  didn't answer in time. `/login`, Basic auth on the REST routes and
+  KADOS `authenticate` then answer **504** instead of 401, and the
+  sign-in gate counts no failure. Before, the NNELS plugin reported an
+  unreachable nnels.ca as a wrong password: the app said so, and each
+  try counted toward the wait, so people could be locked out for a
+  while after an outage ended.
+
 ## [0.7.0] - 2026-12-20
 
 ### Added

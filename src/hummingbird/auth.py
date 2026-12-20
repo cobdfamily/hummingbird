@@ -27,6 +27,7 @@ import binascii
 import hashlib
 import hmac
 import ipaddress
+import logging
 from enum import Enum
 
 from fastapi import Header, HTTPException, Request
@@ -35,8 +36,9 @@ from . import storage
 from ._ttldict import TTLDict
 from .config import settings
 from .login_gate import LoginGate
-from .plugins import active_plugin
+from .plugins import LibraryUnreachable, active_plugin
 
+logger = logging.getLogger(__name__)
 
 # How long a successful validation is trusted before we re-check with
 # the plugin. 15 minutes matches a typical "I'm actively listening"
@@ -72,6 +74,11 @@ def _forget(user: str) -> None:
 # The longest password passed on to the plugin, which types it into a
 # browser. Far past any real one.
 MAX_PASSWORD_LENGTH = 1024
+
+# The answer when the library didn't answer a sign-in check: a gateway
+# timeout, so apps say "try again" instead of "wrong password".
+HTTP_GATEWAY_TIMEOUT = 504
+LIBRARY_UNREACHABLE_DETAIL = "the library didn't answer, try again in a moment"
 
 # Every sign-in check that misses the cache goes through this one gate:
 # REST Basic auth, /login and KADOS authenticate alike. See login_gate.
@@ -121,7 +128,8 @@ async def _accepted_by(user: str, pw: str) -> AcceptedBy | None:
 
 async def check_login(user: str, pw: str, client: str | None) -> AcceptedBy | None:
     """A fresh check of (user, pw), skipping the cache, through the sign-in gate. Remembers a
-    success for ``TTL_SECONDS``. Raises ``LoginRefused`` when the gate turns it away."""
+    success for ``TTL_SECONDS``. Raises ``LoginRefused`` when the gate turns it away, and a 504
+    when the plugin couldn't reach the library (the gate counts that as no failure)."""
     if not user or not pw:
         return None
     # A name storage can't keep would fail after the sign-in anyway, and the
@@ -129,7 +137,11 @@ async def check_login(user: str, pw: str, client: str | None) -> AcceptedBy | No
     # thousand huge names could fill the memory
     if len(_utf8(user)) > storage.MAX_USERNAME_BYTES or len(pw) > MAX_PASSWORD_LENGTH:
         return None
-    accepted = await _GATE.check(user, client, lambda: _accepted_by(user, pw))
+    try:
+        accepted = await _GATE.check(user, client, lambda: _accepted_by(user, pw))
+    except LibraryUnreachable as error:
+        logger.warning("the library didn't answer a sign-in check: %s", error)
+        raise HTTPException(HTTP_GATEWAY_TIMEOUT, LIBRARY_UNREACHABLE_DETAIL) from error
     if accepted is not None:
         _remember(user, pw)
     return accepted
